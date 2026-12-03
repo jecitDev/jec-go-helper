@@ -329,29 +329,6 @@ func extractPrimaryKey(cfg *InterceptorConfig, domain, methodName string, req in
 		}
 	}
 
-	// Convert proto message to map
-	// dataMap := protoToMap(req)
-	// if dataMap == nil {
-	// 	if resp != nil {
-	// 		respMap, ok := resp.(map[string]interface{})
-	// 		if ok && respMap != nil {
-	// 			dataMap = respMap
-	// 		} else {
-	// 			return ""
-	// 		}
-	// 	} else {
-	// 		return ""
-	// 	}
-	// } else {
-	// 	if resp != nil {
-	// 		respMap, ok := resp.(map[string]interface{})
-	// 		if ok && respMap != nil {
-	// 			dataMap = mergeMaps(dataMap, respMap)
-	// 		}
-	// 	}
-	// }
-	// log.Println("Data Map for primary key extraction:", dataMap)
-
 	// Convert request & response proto messages to map
 	reqMap := protoToMap(req)
 	respMap := protoToMap(resp)
@@ -370,27 +347,24 @@ func extractPrimaryKey(cfg *InterceptorConfig, domain, methodName string, req in
 		return ""
 	}
 
-	// If entity config exists, use the configured primary key fields
+	// Single key
 	if entityCfg != nil && entityCfg.PrimaryKey.SingleKey != "" {
-		// Single key configuration
-		if val, ok := dataMap[entityCfg.PrimaryKey.SingleKey]; ok && val != nil {
-			return fmt.Sprintf("%v", val)
+		if val, ok := lookupKeyValue(dataMap, entityCfg.PrimaryKey.SingleKey); ok {
+			return val
 		}
 	}
 
-	// Check for composite keys
+	// Composite keys
 	if entityCfg != nil && len(entityCfg.PrimaryKey.CompositeKeys) > 0 {
-		// Extract all composite key values
 		var keyValues []string
 		for _, keyName := range entityCfg.PrimaryKey.CompositeKeys {
-			if val, ok := dataMap[keyName]; ok && val != nil {
-				keyValues = append(keyValues, fmt.Sprintf("%v", val))
-			} else {
+			val, ok := lookupKeyValue(dataMap, keyName)
+			if !ok {
 				return ""
 			}
+			keyValues = append(keyValues, val)
 		}
 
-		// Combine composite keys with separator
 		if len(keyValues) > 0 {
 			separator := entityCfg.PrimaryKey.Separator
 			if separator == "" {
@@ -400,17 +374,9 @@ func extractPrimaryKey(cfg *InterceptorConfig, domain, methodName string, req in
 		}
 	}
 
-	// Fallback: try common primary key names if no config is available
-	// primaryKeyNames := []string{"id", "ID", "identifier", "pk", "key", "appointment_no", "no"}
-
-	// for _, keyName := range primaryKeyNames {
-	// 	if val, ok := dataMap[keyName]; ok && val != nil {
-	// 		return fmt.Sprintf("%v", val)
-	// 	}
-	// }
-
 	return ""
 }
+
 func mergeMaps(m1, m2 map[string]interface{}) map[string]interface{} {
 	result := make(map[string]interface{})
 
