@@ -117,12 +117,18 @@ func NewAuditInterceptor(cfg *InterceptorConfig) grpc.UnaryServerInterceptor {
 
 		// Extract domain from package (e.g., "appointment.AppointmentService" -> "appointment")
 		fullDomain := strings.ToLower(parts[1])
-		domain := strings.Split(fullDomain, ".")[0] // Get the first part before the dot
+		segments := strings.Split(fullDomain, ".")
+		domain := segments[0]
+		if domain == "domain" && len(segments) > 2 {
+			domain = segments[1]
+		}
+		service := segments[len(segments)-1]
 		methodName := parts[2]
-		entity := capitalizeFirstLetter(domain)
+
+		cfgDomain := resolveConfigDomain(cfg.Config, domain, service)
 
 		// Check if this method should be logged
-		if !shouldLogMethod(cfg, domain, methodName) {
+		if !shouldLogMethod(cfg, cfgDomain, methodName) {
 			return handler(ctx, req)
 		}
 
@@ -157,15 +163,22 @@ func NewAuditInterceptor(cfg *InterceptorConfig) grpc.UnaryServerInterceptor {
 			respData = protoToMap(resp)
 		}
 
+		entityCfg := findEntityConfig(cfg.Config, cfgDomain)
+
 		// Determine operation type from method name
-		operation, _ := resolveOperation(findEntityConfig(cfg.Config, domain), methodName)
+		operation, _ := resolveOperation(entityCfg, methodName)
 
 		// Extract primary key from request using the configured primary key fields
-		primaryKey := extractPrimaryKey(cfg, domain, methodName, req, resp)
+		primaryKey := extractPrimaryKey(cfg, cfgDomain, methodName, req, resp)
 
 		// Skip logging if primary key is not found
 		if primaryKey == "" {
 			return resp, err
+		}
+
+		entityName := methodName
+		if entityCfg != nil && strings.TrimSpace(entityCfg.Entity) != "" {
+			entityName = entityCfg.Entity
 		}
 
 		// Determine before/after data based on operation type
@@ -186,8 +199,8 @@ func NewAuditInterceptor(cfg *InterceptorConfig) grpc.UnaryServerInterceptor {
 		// Create audit log entry
 		auditLog := &DataChangeLog{
 			ID:            uuid.New().String(),
-			Domain:        domain,
-			Entity:        methodName,
+			Domain:        cfgDomain,
+			Entity:        entityName,
 			Operation:     operation,
 			PrimaryKey:    parsePrimaryKey(primaryKey),
 			PrimaryKeyStr: primaryKey,
@@ -218,12 +231,9 @@ func NewAuditInterceptor(cfg *InterceptorConfig) grpc.UnaryServerInterceptor {
 		}
 
 		// Sanitize sensitive fields
-		if cfg.Sanitizer != nil && auditLog.AfterData != nil {
-			entityCfg := cfg.Config.GetEntity(domain, entity)
-			if entityCfg != nil {
-				auditLog.AfterData = cfg.Sanitizer.SanitizeMap(auditLog.AfterData, entityCfg.ExcludedFields, entityCfg.SensitiveFields)
-				auditLog.ChangeData = cfg.Sanitizer.SanitizeMap(auditLog.ChangeData, entityCfg.ExcludedFields, entityCfg.SensitiveFields)
-			}
+		if cfg.Sanitizer != nil && auditLog.AfterData != nil && entityCfg != nil {
+			auditLog.AfterData = cfg.Sanitizer.SanitizeMap(auditLog.AfterData, entityCfg.ExcludedFields, entityCfg.SensitiveFields)
+			auditLog.ChangeData = cfg.Sanitizer.SanitizeMap(auditLog.ChangeData, entityCfg.ExcludedFields, entityCfg.SensitiveFields)
 		}
 
 		// Save to repository asynchronously
